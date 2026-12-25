@@ -19,6 +19,37 @@
   var bottomObserver = null
   var tocBound = false
 
+  var DIAGRAM_LANGUAGES = {
+    mermaid: true,
+    flowchart: true,
+    echarts: true,
+    mindmap: true,
+    plantuml: true,
+    markmap: true,
+    abc: true,
+    graphviz: true,
+    math: true
+  }
+
+  var DIAGRAM_CLASS_SELECTOR = '.language-mermaid, .language-flowchart, .language-echarts, .language-mindmap, .language-plantuml, .language-markmap, .language-abc, .language-graphviz, .language-math'
+
+  function isDiagramCode (codeEl) {
+    if (!codeEl || !codeEl.className) {
+      return false
+    }
+    var classes = String(codeEl.className).split(/\s+/)
+    for (var i = 0; i < classes.length; i++) {
+      var cls = classes[i].toLowerCase()
+      if (cls.indexOf('language-') === 0) {
+        var lang = cls.slice('language-'.length)
+        if (DIAGRAM_LANGUAGES[lang]) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
   function extractLanguage (codeEl) {
     if (!codeEl || !codeEl.className) {
       return 'TEXT'
@@ -83,6 +114,15 @@
       }
       var codeEl = pre.querySelector('code')
       if (!codeEl) {
+        if (pre.querySelector(DIAGRAM_CLASS_SELECTOR)) {
+          pre.classList.add('solo-diagram-block')
+          pre.setAttribute('data-code-enhanced', '1')
+        }
+        continue
+      }
+      if (isDiagramCode(codeEl)) {
+        pre.classList.add('solo-diagram-block')
+        pre.setAttribute('data-code-enhanced', '1')
         continue
       }
 
@@ -130,8 +170,581 @@
     }
     codeObserver = new MutationObserver(function () {
       enhanceCodeBlocks()
+      enhanceDiagramZoom()
     })
     codeObserver.observe(container, { childList: true, subtree: true })
+  }
+
+  var DIAGRAM_MIN_SCALE = 0.25
+  var DIAGRAM_MAX_SCALE = 5
+
+  var diagramModalState = {
+    modalEl: null,
+    viewportEl: null,
+    canvasEl: null,
+    percentEl: null,
+    activeSvg: null,
+    placeholder: null,
+    origParent: null,
+    origCssText: '',
+    origWidthAttr: null,
+    origHeightAttr: null,
+    prevBodyOverflow: '',
+    baseWidth: 800,
+    baseHeight: 400,
+    fitScale: 1,
+    scale: 1,
+    tx: 0,
+    ty: 0,
+    dragging: false,
+    dragStartX: 0,
+    dragStartY: 0,
+    dragStartTx: 0,
+    dragStartTy: 0,
+    pinching: false,
+    pinchStartDist: 0,
+    pinchStartScale: 1,
+    pinchMidX: 0,
+    pinchMidY: 0,
+    pinchStartTx: 0,
+    pinchStartTy: 0
+  }
+
+  function getSvgBaseSize (svg) {
+    if (svg && svg.viewBox && svg.viewBox.baseVal &&
+      svg.viewBox.baseVal.width > 0 && svg.viewBox.baseVal.height > 0) {
+      return {
+        width: svg.viewBox.baseVal.width,
+        height: svg.viewBox.baseVal.height
+      }
+    }
+    if (svg && typeof svg.getBBox === 'function') {
+      try {
+        var bbox = svg.getBBox()
+        if (bbox && bbox.width > 0 && bbox.height > 0) {
+          return {
+            width: bbox.width,
+            height: bbox.height
+          }
+        }
+      } catch (e) {
+        // Ignore getBBox errors on hidden/unrendered SVGs
+      }
+    }
+    if (svg && typeof svg.getBoundingClientRect === 'function') {
+      var rect = svg.getBoundingClientRect()
+      if (rect && rect.width > 0 && rect.height > 0) {
+        return {
+          width: rect.width,
+          height: rect.height
+        }
+      }
+    }
+    return { width: 800, height: 400 }
+  }
+
+  function clampDiagramScale (s) {
+    if (s < DIAGRAM_MIN_SCALE) {
+      return DIAGRAM_MIN_SCALE
+    }
+    if (s > DIAGRAM_MAX_SCALE) {
+      return DIAGRAM_MAX_SCALE
+    }
+    return s
+  }
+
+  function applyDiagramTransform () {
+    if (!diagramModalState.canvasEl) {
+      return
+    }
+    diagramModalState.canvasEl.style.transform =
+      'translate(' + diagramModalState.tx + 'px, ' + diagramModalState.ty + 'px) scale(' + diagramModalState.scale + ')'
+    if (diagramModalState.percentEl) {
+      diagramModalState.percentEl.textContent = Math.round(diagramModalState.scale * 100) + '%'
+    }
+  }
+
+  function centerDiagramAtScale (targetScale) {
+    var viewport = diagramModalState.viewportEl
+    if (!viewport) {
+      return
+    }
+    var scale = clampDiagramScale(targetScale)
+    var vw = viewport.clientWidth || 800
+    var vh = viewport.clientHeight || 500
+    diagramModalState.scale = scale
+    diagramModalState.tx = Math.round((vw - diagramModalState.baseWidth * scale) / 2)
+    diagramModalState.ty = Math.round((vh - diagramModalState.baseHeight * scale) / 2)
+    applyDiagramTransform()
+  }
+
+  function fitDiagramToViewport (capInitial) {
+    var viewport = diagramModalState.viewportEl
+    if (!viewport) {
+      return
+    }
+    var vw = viewport.clientWidth || 0
+    var vh = viewport.clientHeight || 0
+    var bw = diagramModalState.baseWidth || 800
+    var bh = diagramModalState.baseHeight || 400
+    var fitScale = 1
+    if (vw > 48 && vh > 48) {
+      fitScale = Math.min((vw - 48) / bw, (vh - 48) / bh)
+    }
+    var maxFit = capInitial ? 1.5 : 2.5
+    var targetScale = Math.min(Math.max(fitScale, DIAGRAM_MIN_SCALE), maxFit)
+    diagramModalState.fitScale = targetScale
+    centerDiagramAtScale(targetScale)
+  }
+
+  function zoomDiagramAtPoint (factor, clientX, clientY) {
+    var viewport = diagramModalState.viewportEl
+    if (!viewport || !factor || factor <= 0) {
+      return
+    }
+    var rect = viewport.getBoundingClientRect()
+    var mx = clientX - rect.left
+    var my = clientY - rect.top
+    var nextScale = clampDiagramScale(diagramModalState.scale * factor)
+    var ratio = nextScale / diagramModalState.scale
+    diagramModalState.tx = mx - (mx - diagramModalState.tx) * ratio
+    diagramModalState.ty = my - (my - diagramModalState.ty) * ratio
+    diagramModalState.scale = nextScale
+    applyDiagramTransform()
+  }
+
+  function zoomDiagramAtViewportCenter (factor) {
+    var viewport = diagramModalState.viewportEl
+    if (!viewport) {
+      return
+    }
+    var rect = viewport.getBoundingClientRect()
+    zoomDiagramAtPoint(factor, rect.left + rect.width / 2, rect.top + rect.height / 2)
+  }
+
+  function closeDiagramModal () {
+    var svg = diagramModalState.activeSvg
+    if (!svg) {
+      return
+    }
+
+    svg.style.cssText = diagramModalState.origCssText || ''
+    if (diagramModalState.origWidthAttr === null) {
+      svg.removeAttribute('width')
+    } else {
+      svg.setAttribute('width', diagramModalState.origWidthAttr)
+    }
+    if (diagramModalState.origHeightAttr === null) {
+      svg.removeAttribute('height')
+    } else {
+      svg.setAttribute('height', diagramModalState.origHeightAttr)
+    }
+
+    var placeholder = diagramModalState.placeholder
+    var origParent = diagramModalState.origParent
+    if (placeholder && placeholder.parentNode) {
+      placeholder.parentNode.insertBefore(svg, placeholder)
+      placeholder.parentNode.removeChild(placeholder)
+    } else if (origParent && origParent.isConnected !== false) {
+      origParent.appendChild(svg)
+    }
+
+    if (diagramModalState.canvasEl) {
+      diagramModalState.canvasEl.innerHTML = ''
+    }
+    if (diagramModalState.modalEl) {
+      diagramModalState.modalEl.classList.remove('is-open')
+      diagramModalState.modalEl.setAttribute('aria-hidden', 'true')
+    }
+    if (diagramModalState.viewportEl) {
+      diagramModalState.viewportEl.classList.remove('is-dragging')
+    }
+    document.body.style.overflow = diagramModalState.prevBodyOverflow || ''
+
+    diagramModalState.activeSvg = null
+    diagramModalState.placeholder = null
+    diagramModalState.origParent = null
+    diagramModalState.origCssText = ''
+    diagramModalState.origWidthAttr = null
+    diagramModalState.origHeightAttr = null
+    diagramModalState.dragging = false
+    diagramModalState.pinching = false
+  }
+
+  function ensureDiagramModal () {
+    if (diagramModalState.modalEl) {
+      return diagramModalState.modalEl
+    }
+
+    var modal = document.createElement('div')
+    modal.id = 'soloDiagramModal'
+    modal.className = 'solo-diagram-modal'
+    modal.setAttribute('role', 'dialog')
+    modal.setAttribute('aria-modal', 'true')
+    modal.setAttribute('aria-hidden', 'true')
+
+    var backdrop = document.createElement('div')
+    backdrop.className = 'solo-diagram-modal__backdrop'
+
+    var dialog = document.createElement('div')
+    dialog.className = 'solo-diagram-modal__dialog'
+
+    var toolbar = document.createElement('div')
+    toolbar.className = 'solo-diagram-modal__toolbar'
+
+    var hint = document.createElement('span')
+    hint.className = 'solo-diagram-modal__hint'
+    hint.textContent = '滚轮缩放 · 拖拽移动 · 双击放大'
+
+    var controls = document.createElement('div')
+    controls.className = 'solo-diagram-modal__controls'
+
+    var btnZoomOut = document.createElement('button')
+    btnZoomOut.type = 'button'
+    btnZoomOut.className = 'solo-diagram-modal__btn'
+    btnZoomOut.setAttribute('data-action', 'zoom-out')
+    btnZoomOut.title = '缩小 (-)'
+    btnZoomOut.setAttribute('aria-label', '缩小')
+    btnZoomOut.textContent = '−'
+
+    var percentEl = document.createElement('span')
+    percentEl.className = 'solo-diagram-modal__percent'
+    percentEl.textContent = '100%'
+
+    var btnZoomIn = document.createElement('button')
+    btnZoomIn.type = 'button'
+    btnZoomIn.className = 'solo-diagram-modal__btn'
+    btnZoomIn.setAttribute('data-action', 'zoom-in')
+    btnZoomIn.title = '放大 (+)'
+    btnZoomIn.setAttribute('aria-label', '放大')
+    btnZoomIn.textContent = '+'
+
+    var btnFit = document.createElement('button')
+    btnFit.type = 'button'
+    btnFit.className = 'solo-diagram-modal__btn'
+    btnFit.setAttribute('data-action', 'fit')
+    btnFit.title = '适应窗口 (0)'
+    btnFit.textContent = '适应窗口'
+
+    var btnReset = document.createElement('button')
+    btnReset.type = 'button'
+    btnReset.className = 'solo-diagram-modal__btn'
+    btnReset.setAttribute('data-action', 'reset')
+    btnReset.title = '原始比例 (1)'
+    btnReset.textContent = '1:1'
+
+    var btnClose = document.createElement('button')
+    btnClose.type = 'button'
+    btnClose.className = 'solo-diagram-modal__btn solo-diagram-modal__btn--close'
+    btnClose.setAttribute('data-action', 'close')
+    btnClose.title = '关闭 (Esc)'
+    btnClose.setAttribute('aria-label', '关闭')
+    btnClose.textContent = '✕'
+
+    controls.appendChild(btnZoomOut)
+    controls.appendChild(percentEl)
+    controls.appendChild(btnZoomIn)
+    controls.appendChild(btnFit)
+    controls.appendChild(btnReset)
+    controls.appendChild(btnClose)
+
+    toolbar.appendChild(hint)
+    toolbar.appendChild(controls)
+
+    var viewport = document.createElement('div')
+    viewport.className = 'solo-diagram-modal__viewport'
+
+    var canvas = document.createElement('div')
+    canvas.className = 'solo-diagram-modal__canvas'
+    viewport.appendChild(canvas)
+
+    dialog.appendChild(toolbar)
+    dialog.appendChild(viewport)
+    modal.appendChild(backdrop)
+    modal.appendChild(dialog)
+    document.body.appendChild(modal)
+
+    diagramModalState.modalEl = modal
+    diagramModalState.viewportEl = viewport
+    diagramModalState.canvasEl = canvas
+    diagramModalState.percentEl = percentEl
+
+    backdrop.addEventListener('click', closeDiagramModal)
+
+    toolbar.addEventListener('click', function (e) {
+      var node = e.target
+      while (node && node !== toolbar) {
+        if (node.getAttribute && node.getAttribute('data-action')) {
+          break
+        }
+        node = node.parentNode
+      }
+      if (!node || node === toolbar) {
+        return
+      }
+      var action = node.getAttribute('data-action')
+      if (action === 'zoom-in') {
+        zoomDiagramAtViewportCenter(1.25)
+      } else if (action === 'zoom-out') {
+        zoomDiagramAtViewportCenter(1 / 1.25)
+      } else if (action === 'fit') {
+        fitDiagramToViewport(false)
+      } else if (action === 'reset') {
+        centerDiagramAtScale(1)
+      } else if (action === 'close') {
+        closeDiagramModal()
+      }
+    })
+
+    viewport.addEventListener('wheel', function (e) {
+      if (!diagramModalState.activeSvg) {
+        return
+      }
+      e.preventDefault()
+      var step = Math.abs(e.deltaY) < 20 ? 1.06 : 1.15
+      var factor = e.deltaY < 0 ? step : (1 / step)
+      zoomDiagramAtPoint(factor, e.clientX, e.clientY)
+    }, { passive: false })
+
+    viewport.addEventListener('dblclick', function (e) {
+      if (!diagramModalState.activeSvg) {
+        return
+      }
+      if (diagramModalState.scale > Math.max(1.35, diagramModalState.fitScale * 1.2)) {
+        fitDiagramToViewport(false)
+      } else {
+        var target = Math.max(1.8, diagramModalState.scale * 1.6)
+        zoomDiagramAtPoint(target / diagramModalState.scale, e.clientX, e.clientY)
+      }
+    })
+
+    viewport.addEventListener('mousedown', function (e) {
+      if (e.button !== 0 || !diagramModalState.activeSvg) {
+        return
+      }
+      e.preventDefault()
+      diagramModalState.dragging = true
+      diagramModalState.dragStartX = e.clientX
+      diagramModalState.dragStartY = e.clientY
+      diagramModalState.dragStartTx = diagramModalState.tx
+      diagramModalState.dragStartTy = diagramModalState.ty
+      viewport.classList.add('is-dragging')
+    })
+
+    window.addEventListener('mousemove', function (e) {
+      if (!diagramModalState.dragging) {
+        return
+      }
+      diagramModalState.tx = diagramModalState.dragStartTx + (e.clientX - diagramModalState.dragStartX)
+      diagramModalState.ty = diagramModalState.dragStartTy + (e.clientY - diagramModalState.dragStartY)
+      applyDiagramTransform()
+    })
+
+    window.addEventListener('mouseup', function () {
+      if (!diagramModalState.dragging) {
+        return
+      }
+      diagramModalState.dragging = false
+      viewport.classList.remove('is-dragging')
+    })
+
+    function getTouchDist (t1, t2) {
+      var dx = t1.clientX - t2.clientX
+      var dy = t1.clientY - t2.clientY
+      return Math.sqrt(dx * dx + dy * dy)
+    }
+
+    viewport.addEventListener('touchstart', function (e) {
+      if (!diagramModalState.activeSvg || !e.touches) {
+        return
+      }
+      if (e.touches.length === 1) {
+        diagramModalState.pinching = false
+        diagramModalState.dragging = true
+        diagramModalState.dragStartX = e.touches[0].clientX
+        diagramModalState.dragStartY = e.touches[0].clientY
+        diagramModalState.dragStartTx = diagramModalState.tx
+        diagramModalState.dragStartTy = diagramModalState.ty
+      } else if (e.touches.length === 2) {
+        e.preventDefault()
+        diagramModalState.dragging = false
+        diagramModalState.pinching = true
+        var rect = viewport.getBoundingClientRect()
+        diagramModalState.pinchStartDist = getTouchDist(e.touches[0], e.touches[1]) || 1
+        diagramModalState.pinchStartScale = diagramModalState.scale
+        diagramModalState.pinchMidX = ((e.touches[0].clientX + e.touches[1].clientX) / 2) - rect.left
+        diagramModalState.pinchMidY = ((e.touches[0].clientY + e.touches[1].clientY) / 2) - rect.top
+        diagramModalState.pinchStartTx = diagramModalState.tx
+        diagramModalState.pinchStartTy = diagramModalState.ty
+      }
+    }, { passive: false })
+
+    viewport.addEventListener('touchmove', function (e) {
+      if (!diagramModalState.activeSvg || !e.touches) {
+        return
+      }
+      if (e.touches.length === 1 && diagramModalState.dragging) {
+        e.preventDefault()
+        diagramModalState.tx = diagramModalState.dragStartTx + (e.touches[0].clientX - diagramModalState.dragStartX)
+        diagramModalState.ty = diagramModalState.dragStartTy + (e.touches[0].clientY - diagramModalState.dragStartY)
+        applyDiagramTransform()
+      } else if (e.touches.length === 2 && diagramModalState.pinching) {
+        e.preventDefault()
+        var rect = viewport.getBoundingClientRect()
+        var dist = getTouchDist(e.touches[0], e.touches[1]) || diagramModalState.pinchStartDist
+        var midX = ((e.touches[0].clientX + e.touches[1].clientX) / 2) - rect.left
+        var midY = ((e.touches[0].clientY + e.touches[1].clientY) / 2) - rect.top
+        var nextScale = clampDiagramScale(diagramModalState.pinchStartScale * (dist / diagramModalState.pinchStartDist))
+        var ratio = nextScale / diagramModalState.pinchStartScale
+        diagramModalState.scale = nextScale
+        diagramModalState.tx = midX - (diagramModalState.pinchMidX - diagramModalState.pinchStartTx) * ratio
+        diagramModalState.ty = midY - (diagramModalState.pinchMidY - diagramModalState.pinchStartTy) * ratio
+        applyDiagramTransform()
+      }
+    }, { passive: false })
+
+    function onTouchEnd (e) {
+      if (!e.touches || e.touches.length === 0) {
+        diagramModalState.dragging = false
+        diagramModalState.pinching = false
+      } else if (e.touches.length === 1) {
+        diagramModalState.pinching = false
+        diagramModalState.dragging = true
+        diagramModalState.dragStartX = e.touches[0].clientX
+        diagramModalState.dragStartY = e.touches[0].clientY
+        diagramModalState.dragStartTx = diagramModalState.tx
+        diagramModalState.dragStartTy = diagramModalState.ty
+      }
+    }
+
+    viewport.addEventListener('touchend', onTouchEnd)
+    viewport.addEventListener('touchcancel', onTouchEnd)
+
+    document.addEventListener('keydown', function (e) {
+      if (!diagramModalState.modalEl || !diagramModalState.modalEl.classList.contains('is-open')) {
+        return
+      }
+      var key = e.key || ''
+      if (key === 'Escape' || e.keyCode === 27) {
+        e.preventDefault()
+        closeDiagramModal()
+      } else if (key === '+' || key === '=') {
+        e.preventDefault()
+        zoomDiagramAtViewportCenter(1.25)
+      } else if (key === '-' || key === '_') {
+        e.preventDefault()
+        zoomDiagramAtViewportCenter(1 / 1.25)
+      } else if (key === '0') {
+        e.preventDefault()
+        fitDiagramToViewport(false)
+      } else if (key === '1') {
+        e.preventDefault()
+        centerDiagramAtScale(1)
+      }
+    })
+
+    return modal
+  }
+
+  function openDiagramModal (svg) {
+    if (!svg) {
+      return
+    }
+    if (diagramModalState.activeSvg) {
+      closeDiagramModal()
+    }
+    var modal = ensureDiagramModal()
+    var renderRect = typeof svg.getBoundingClientRect === 'function' ? svg.getBoundingClientRect() : { height: 240 }
+    var baseSize = getSvgBaseSize(svg)
+
+    diagramModalState.activeSvg = svg
+    diagramModalState.origParent = svg.parentNode
+    diagramModalState.origCssText = svg.style.cssText || ''
+    diagramModalState.origWidthAttr = svg.getAttribute('width')
+    diagramModalState.origHeightAttr = svg.getAttribute('height')
+    diagramModalState.baseWidth = baseSize.width
+    diagramModalState.baseHeight = baseSize.height
+
+    var placeholder = document.createElement('div')
+    placeholder.className = 'solo-diagram-placeholder'
+    placeholder.style.height = Math.max(40, Math.round(renderRect.height || baseSize.height || 240)) + 'px'
+    diagramModalState.placeholder = placeholder
+    if (diagramModalState.origParent) {
+      diagramModalState.origParent.insertBefore(placeholder, svg)
+    }
+
+    diagramModalState.canvasEl.innerHTML = ''
+    diagramModalState.canvasEl.appendChild(svg)
+
+    svg.style.width = baseSize.width + 'px'
+    svg.style.height = baseSize.height + 'px'
+    svg.style.maxWidth = 'none'
+    svg.style.maxHeight = 'none'
+    svg.style.display = 'block'
+
+    diagramModalState.prevBodyOverflow = document.body.style.overflow || ''
+    document.body.style.overflow = 'hidden'
+    modal.classList.add('is-open')
+    modal.setAttribute('aria-hidden', 'false')
+
+    fitDiagramToViewport(true)
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(function () {
+        if (diagramModalState.activeSvg === svg) {
+          fitDiagramToViewport(true)
+        }
+      })
+    }
+  }
+
+  function enhanceDiagramZoom () {
+    var pres = document.querySelectorAll('.vditor-reset pre.solo-diagram-block')
+    for (var i = 0; i < pres.length; i++) {
+      var pre = pres[i]
+      if (pre.getAttribute('data-diagram-zoom-bound') === '1') {
+        continue
+      }
+      if (pre.querySelector('code.language-math')) {
+        continue
+      }
+      var svg = pre.querySelector('code > svg') || pre.querySelector('.language-markmap > svg')
+      if (!svg) {
+        continue
+      }
+
+      pre.setAttribute('data-diagram-zoom-bound', '1')
+      pre.classList.add('solo-diagram-block--zoomable')
+
+      var btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'solo-diagram-zoom-btn'
+      btn.title = '放大查看（支持滚轮缩放和拖拽）'
+      btn.setAttribute('aria-label', '放大查看图表')
+      btn.innerHTML =
+        '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<circle cx="11" cy="11" r="7"></circle>' +
+        '<line x1="21" y1="21" x2="16.65" y2="16.65"></line>' +
+        '<line x1="11" y1="8" x2="11" y2="14"></line>' +
+        '<line x1="8" y1="11" x2="14" y2="11"></line>' +
+        '</svg><span>放大</span>'
+
+      ;(function (targetPre, targetSvg) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation()
+          var currentSvg = targetPre.querySelector('code > svg') || targetPre.querySelector('.language-markmap > svg') || targetSvg
+          openDiagramModal(currentSvg)
+        })
+        targetSvg.addEventListener('click', function () {
+          var sel = window.getSelection ? String(window.getSelection()) : ''
+          if (sel) {
+            return
+          }
+          openDiagramModal(targetSvg)
+        })
+      })(pre, svg)
+
+      pre.appendChild(btn)
+    }
   }
 
   function refreshBottomEmptyState () {
@@ -856,8 +1469,10 @@
   }
 
   function initEnhancements () {
+    closeDiagramModal()
     bindPjaxObserver()
     enhanceCodeBlocks()
+    enhanceDiagramZoom()
     bindCodeObserver()
     bindBottomObserver()
     bindTocBounds()

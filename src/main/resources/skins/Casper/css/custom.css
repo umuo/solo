@@ -294,6 +294,237 @@ body {
   color: #fff !important;
 }
 
+/* Light card container for Vditor diagram & math blocks (Mermaid, Flowchart, etc.) */
+.vditor-reset pre.solo-diagram-block {
+  background-color: #fafbfc;
+  border: 1px solid #e6ebf1;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(39, 44, 49, 0.05);
+  overflow: hidden;
+}
+
+@supports selector(:has(*)) {
+  .vditor-reset pre:has(
+    > code.language-mermaid,
+    > code.language-flowchart,
+    > code.language-echarts,
+    > code.language-mindmap,
+    > code.language-plantuml,
+    > code.language-markmap,
+    > code.language-abc,
+    > code.language-graphviz,
+    > code.language-math,
+    > .language-markmap
+  ) {
+    background-color: #fafbfc;
+    border: 1px solid #e6ebf1;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(39, 44, 49, 0.05);
+    overflow: hidden;
+  }
+}
+
+.vditor-reset.vditor-reset pre.solo-diagram-block > code,
+.vditor-reset.vditor-reset pre > code.language-mermaid,
+.vditor-reset.vditor-reset pre > code.language-flowchart,
+.vditor-reset.vditor-reset pre > code.language-echarts,
+.vditor-reset.vditor-reset pre > code.language-mindmap,
+.vditor-reset.vditor-reset pre > code.language-plantuml,
+.vditor-reset.vditor-reset pre > code.language-markmap,
+.vditor-reset.vditor-reset pre > code.language-abc,
+.vditor-reset.vditor-reset pre > code.language-graphviz,
+.vditor-reset.vditor-reset pre > code.language-math {
+  background-color: transparent !important;
+  background-image: none !important;
+  color: #24292e;
+  padding: 20px 16px;
+  overflow-x: auto !important;
+  white-space: normal !important;
+  word-break: normal !important;
+  word-wrap: normal !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.vditor-reset.vditor-reset pre > code.language-echarts,
+.vditor-reset.vditor-reset pre > code.language-mindmap {
+  overflow: hidden !important;
+}
+
+.vditor-reset pre.solo-diagram-block svg,
+.vditor-reset pre > code.language-mermaid svg,
+.vditor-reset pre > code.language-flowchart svg,
+.vditor-reset pre > code.language-graphviz svg {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.vditor-reset.vditor-reset pre.solo-diagram-block--zoomable > code {
+  padding-top: 38px;
+}
+
+.vditor-reset pre.solo-diagram-block--zoomable svg {
+  cursor: zoom-in;
+}
+
+.solo-diagram-zoom-btn {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #4a5568;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #d8e1ea;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0.78;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  transition: opacity 0.2s ease, color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.solo-diagram-zoom-btn:hover {
+  opacity: 1;
+  color: #0288d1;
+  border-color: #3eb0ef;
+  background: #ffffff;
+}
+
+.solo-diagram-placeholder {
+  display: block;
+  width: 100%;
+}
+
+.solo-diagram-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.solo-diagram-modal.is-open {
+  display: flex;
+}
+
+.solo-diagram-modal__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 17, 21, 0.65);
+  backdrop-filter: blur(4px);
+}
+
+.solo-diagram-modal__dialog {
+  position: relative;
+  z-index: 1;
+  width: 94vw;
+  height: 90vh;
+  max-width: 1600px;
+  background: #ffffff;
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.solo-diagram-modal__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #f7f9fb;
+  border-bottom: 1px solid #e6ebf1;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
+}
+
+.solo-diagram-modal__hint {
+  font-size: 12px;
+  color: #6b7b8c;
+  white-space: nowrap;
+}
+
+.solo-diagram-modal__controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.solo-diagram-modal__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+  line-height: 1;
+  color: #24292e;
+  background: #ffffff;
+  border: 1px solid #d8e1ea;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.solo-diagram-modal__btn:hover {
+  color: #0288d1;
+  border-color: #3eb0ef;
+  background: #f0f9ff;
+}
+
+.solo-diagram-modal__btn--close:hover {
+  color: #d32f2f;
+  border-color: #ef9a9a;
+  background: #fff5f5;
+}
+
+.solo-diagram-modal__percent {
+  min-width: 48px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: #3b4652;
+  font-variant-numeric: tabular-nums;
+}
+
+.solo-diagram-modal__viewport {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background: #fafbfc;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.solo-diagram-modal__viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.solo-diagram-modal__canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: #24292e;
+  white-space: normal;
+  line-height: 1.5;
+}
+
 /* 7. Hide empty related/random bottom cards */
 .article__bottom .item:empty,
 .article__bottom.article__bottom--empty {
@@ -577,6 +808,37 @@ body {
 
   .article .item__content {
     padding: 16px 16px 0;
+  }
+
+  .vditor-reset.vditor-reset pre.solo-diagram-block > code,
+  .vditor-reset.vditor-reset pre > code.language-mermaid,
+  .vditor-reset.vditor-reset pre > code.language-flowchart,
+  .vditor-reset.vditor-reset pre > code.language-graphviz {
+    padding: 14px 10px;
+  }
+
+  .vditor-reset.vditor-reset pre.solo-diagram-block--zoomable > code {
+    padding-top: 38px;
+  }
+
+  .solo-diagram-zoom-btn {
+    opacity: 0.92;
+    padding: 4px 8px;
+  }
+
+  .solo-diagram-modal__dialog {
+    width: 100vw;
+    height: 100vh;
+    border-radius: 0;
+  }
+
+  .solo-diagram-modal__hint {
+    display: none;
+  }
+
+  .solo-diagram-modal__toolbar {
+    justify-content: flex-end;
+    padding: 8px 10px;
   }
 
   .other__content {
