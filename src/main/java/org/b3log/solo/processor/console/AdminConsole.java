@@ -161,6 +161,8 @@ public class AdminConsole {
             dataModelService.fillFaviconURL(dataModel, preference);
             dataModelService.fillUsite(dataModel);
             dataModelService.fillCommon(context, dataModel, preference);
+            // Do not inject frontend custom htmlHead into the admin console to avoid external scripts clobbering admin.min.js plugins
+            dataModel.remove(Option.ID_C_HTML_HEAD);
         } catch (final Exception e) {
             LOGGER.log(Level.ERROR, "Admin index render failed", e);
         }

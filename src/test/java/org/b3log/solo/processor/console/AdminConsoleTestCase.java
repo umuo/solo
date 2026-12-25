@@ -12,9 +12,14 @@
 package org.b3log.solo.processor.console;
 
 import org.apache.commons.lang3.StringUtils;
+import org.b3log.latke.ioc.BeanManager;
 import org.b3log.solo.AbstractTestCase;
 import org.b3log.solo.MockRequest;
 import org.b3log.solo.MockResponse;
+import org.b3log.solo.model.Option;
+import org.b3log.solo.service.OptionMgmtService;
+import org.b3log.solo.service.OptionQueryService;
+import org.json.JSONObject;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -31,16 +36,35 @@ public class AdminConsoleTestCase extends AbstractTestCase {
     /**
      * showAdminIndex.
      */
-    public void showAdminIndex() {
-        final MockRequest request = mockRequest();
-        request.setRequestURI("/admin-index.do");
-        mockAdminLogin(request);
-        final MockResponse response = mockResponse();
+    public void showAdminIndex() throws Exception {
+        final OptionQueryService optionQueryService = BeanManager.getInstance().getReference(OptionQueryService.class);
+        final OptionMgmtService optionMgmtService = BeanManager.getInstance().getReference(OptionMgmtService.class);
+        final JSONObject htmlHeadOpt = optionQueryService.getOptionById(Option.ID_C_HTML_HEAD);
+        final String originalHtmlHead = null != htmlHeadOpt ? htmlHeadOpt.optString(Option.OPTION_VALUE) : "";
+        final String testMarker = "https://example.com/deferred-jquery-conflict-test.js";
+        try {
+            if (null != htmlHeadOpt) {
+                htmlHeadOpt.put(Option.OPTION_VALUE, "<script defer src=\"" + testMarker + "\"></script>");
+                optionMgmtService.addOrUpdateOption(htmlHeadOpt);
+            }
 
-        mockDispatcher(request, response);
+            final MockRequest request = mockRequest();
+            request.setRequestURI("/admin-index.do");
+            mockAdminLogin(request);
+            final MockResponse response = mockResponse();
 
-        final String content = response.getString();
-        Assert.assertTrue(StringUtils.contains(content, "后台管理 - Solo 的个人博客"));
+            mockDispatcher(request, response);
+
+            final String content = response.getString();
+            Assert.assertTrue(StringUtils.contains(content, "后台管理 - Solo 的个人博客"));
+            Assert.assertFalse(StringUtils.contains(content, testMarker),
+                    "Admin console must not inject frontend custom htmlHead");
+        } finally {
+            if (null != htmlHeadOpt) {
+                htmlHeadOpt.put(Option.OPTION_VALUE, originalHtmlHead);
+                optionMgmtService.addOrUpdateOption(htmlHeadOpt);
+            }
+        }
     }
 
     /**
